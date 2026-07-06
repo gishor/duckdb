@@ -147,6 +147,8 @@ public:
 	//! Checks the given set of table filters against the row-group statistics. Returns false if the entire row group
 	//! can be skipped.
 	bool CheckZonemap(ScanFilterInfo &filters);
+	//! Same as above, but row id filters are also checked against [row_start, row_start + count)
+	bool CheckZonemap(ScanFilterInfo &filters, idx_t row_start);
 	//! Checks the given set of table filters against the per-segment statistics. Returns false if any segments were
 	//! skipped.
 	bool CheckZonemapSegments(CollectionScanState &state);
@@ -254,6 +256,7 @@ private:
 	                                               RowGroupWriteData &write_data);
 
 	bool HasUnloadedDeletes() const;
+	bool CheckZonemapInternal(ScanFilterInfo &filters, optional_idx row_start);
 	unique_ptr<RowGroup> CreateNewRowGroupCopy(RowGroupCollection &new_collection, idx_t new_column_count);
 
 private:
