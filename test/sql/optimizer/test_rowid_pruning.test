@@ -1,0 +1,20 @@
+# name: test/sql/optimizer/test_rowid_pruning.test
+# description: Row-group pruning based on rowid filters (#23625)
+# group: [optimizer]
+
+# v1.5.5 does not render "Row Groups Scanned" in EXPLAIN ANALYZE, so the number of row groups scanned is checked
+# through the table scan's operator_rows_scanned: each scanned row group of 122880 rows adds 122880 rows.
+
+# 300K rows -> 3 row groups (DEFAULT_ROW_GROUP_SIZE = 122880)
+statement ok
+CREATE TABLE rowid_prune AS SELECT range AS v FROM range(300000);
+
+query II
+EXPLAIN (ANALYZE, FORMAT json) SELECT count(*) FROM rowid_prune WHERE rowid = 0;
+----
+analyzed_plan	<REGEX>:.*"operator_rows_scanned": 122880[^0-9].*
+
+query II
+EXPLAIN (ANALYZE, FORMAT json) SELECT count(*) FROM rowid_prune WHERE rowid BETWEEN 0 AND 10;
+----
+analyzed_plan	<REGEX>:.*"operator_rows_scanned": 122880[^0-9].*
