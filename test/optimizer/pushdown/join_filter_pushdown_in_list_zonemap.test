@@ -1,0 +1,136 @@
+# name: test/optimizer/pushdown/join_filter_pushdown_in_list_zonemap.test
+# description: Large IN filters pushed from hash joins: sorted IN list zonemap checks and row id row group pruning
+# group: [pushdown]
+
+load __TEST_DIR__/join_filter_pushdown_in_list_zonemap.db
+
+statement ok
+SET threads = 4;
+
+statement ok
+CREATE TABLE t AS SELECT range AS x FROM range(1_000_000);
+
+# keys around vector (2048) and row group (122880) boundaries, the first and last row, a cluster and rows that do not exist
+statement ok
+CREATE TABLE h AS
+SELECT UNNEST([0, 2047, 2048, 4095, 122879, 122880, 245759, 245760, 368639, 999998, 999999, 1000000, 5000000]) AS k
+UNION ALL
+SELECT 500_000 + range * 3 FROM range(1000);
+
+statement ok
+CHECKPOINT;
+
+foreach threshold 0 1000000
+
+statement ok
+SET dynamic_or_filter_threshold = ${threshold};
+
+query III
+SELECT count(*), sum(t.x), sum(t.rowid) FROM t JOIN h ON t.rowid = h.k;
+----
+1011	504612604	504612604
+
+query III
+SELECT count(*), sum(t.x), sum(t.rowid) FROM t JOIN h ON t.x = h.k;
+----
+1011	504612604	504612604
+
+endloop
+
+# deleted rows keep their row ids
+statement ok
+DELETE FROM t WHERE x IN (2047, 122880, 500_003);
+
+statement ok
+CHECKPOINT;
+
+foreach threshold 0 1000000
+
+statement ok
+SET dynamic_or_filter_threshold = ${threshold};
+
+query III
+SELECT count(*), sum(t.x), sum(t.rowid) FROM t JOIN h ON t.rowid = h.k;
+----
+1008	503987674	503987674
+
+endloop
+
+# transaction-local rows
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO t SELECT range FROM range(1_000_000, 1_300_000);
+
+statement ok
+CREATE TEMPORARY TABLE local_ids AS SELECT rowid AS k FROM t WHERE x % 997 = 0 AND x >= 1_000_000;
+
+statement ok
+INSERT INTO h SELECT k FROM local_ids;
+
+foreach threshold 0 1000000
+
+statement ok
+SET dynamic_or_filter_threshold = ${threshold};
+
+# 300 local rows match (x = 997 * 1004 .. 997 * 1303); their row ids are internal, so their sum comes from local_ids
+query III
+SELECT count(*), sum(t.x), sum(t.rowid) = 503987674 + (SELECT sum(k) FROM local_ids) FROM t JOIN h ON t.rowid = h.k;
+----
+1308	848999524	true
+
+endloop
+
+statement ok
+ROLLBACK;
+
+# IN filters on all numeric physical types, including negative values, NaN and infinity
+statement ok
+CREATE TABLE typed AS
+SELECT
+	(range % 200 - 100)::TINYINT AS i8,
+	(range % 60_000 - 30_000)::SMALLINT AS i16,
+	(range - 500_000)::INTEGER AS i32,
+	(range - 500_000)::BIGINT AS i64,
+	((range - 500_000)::HUGEINT * 1_000_000_000_000_000_000) AS i128,
+	(range % 250)::UTINYINT AS u8,
+	(range % 60_000)::USMALLINT AS u16,
+	range::UINTEGER AS u32,
+	range::UBIGINT AS u64,
+	(range::UHUGEINT * 1_000_000_000_000_000_000) AS u128,
+	CASE WHEN range = 999_999 THEN 'nan'::FLOAT WHEN range = 0 THEN '-inf'::FLOAT ELSE (range - 500_000)::FLOAT / 4 END AS f32,
+	CASE WHEN range = 999_999 THEN 'nan'::DOUBLE WHEN range = 0 THEN '-inf'::DOUBLE ELSE (range - 500_000)::DOUBLE / 4 END AS f64,
+	((range - 500_000)::DECIMAL(18, 3) / 8)::DECIMAL(18, 3) AS dec,
+	('2000-01-01'::DATE + (range // 100)::INTEGER) AS dt
+FROM range(1_000_000);
+
+statement ok
+CREATE TABLE typed_keys AS SELECT * FROM typed WHERE (hash(i64) % 50_000 = 0 OR i64 IN (-500_000, -1, 0, 1, 499_999));
+
+statement ok
+CHECKPOINT;
+
+foreach col i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 dec dt
+
+# the expected result is computed without any filters pushed down from the join
+statement ok
+SET disabled_optimizers = 'join_filter_pushdown';
+
+statement ok
+CREATE OR REPLACE TABLE expected AS
+SELECT count(*) AS c, sum(hash(t.i64)) AS s FROM typed t JOIN (SELECT DISTINCT ${col} AS k FROM typed_keys) h ON t.${col} = h.k;
+
+statement ok
+RESET disabled_optimizers;
+
+statement ok
+SET dynamic_or_filter_threshold = 1000000;
+
+query III
+SELECT e.c > 0, e.c = r.c, e.s = r.s
+FROM expected e, (SELECT count(*) AS c, sum(hash(t.i64)) AS s FROM typed t JOIN (SELECT DISTINCT ${col} AS k FROM typed_keys) h ON t.${col} = h.k) r;
+----
+true	true	true
+
+endloop
