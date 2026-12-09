@@ -1,0 +1,50 @@
+# name: test/optimizer/pushdown/join_filter_pushdown_rowid_in_list_pruning.test
+# description: Row groups and vectors scanned by the probe side of a rowid join with a pushed-down IN filter
+# group: [pushdown]
+
+# the expected row counts below assume 2048-row vectors and 122880-row row groups
+require exact_vector_size 2048
+
+statement ok
+SET threads = 1;
+
+# 8 full row groups
+statement ok
+CREATE TABLE probe_rows AS SELECT range AS x FROM range(983040);
+
+query I
+SELECT count(DISTINCT row_group_id) FROM pragma_storage_info('probe_rows');
+----
+8
+
+statement ok
+SET threads = 4;
+
+# two runs of 1000 keys that are not consecutive (so the IN filter is not replaced by min/max): rows 245770 to 248767
+# in row group 2 and rows 737285 to 740282 in row group 6, each spanning two vectors
+statement ok
+CREATE TABLE build_keys AS
+SELECT 245770 + range * 3 AS k FROM range(1000)
+UNION ALL
+SELECT 737285 + range * 3 FROM range(1000);
+
+statement ok
+SET dynamic_or_filter_threshold = 1000000;
+
+query I
+SELECT count(*) FROM probe_rows JOIN build_keys ON probe_rows.rowid = build_keys.k;
+----
+2000
+
+# only the row groups that contain a key are scanned: 2 row groups of 122880 rows
+query II
+EXPLAIN (ANALYZE, FORMAT json) SELECT count(*) FROM probe_rows JOIN build_keys ON probe_rows.rowid = build_keys.k;
+----
+analyzed_plan	<REGEX>:.*"operator_rows_scanned": 245760[^0-9].*
+
+# within these row groups, only the 4 vectors that contain a key are emitted, without their rows outside of
+# [min key, max key]: [245770, 249856) has 4086 rows and [737280, 740283) has 3003 rows
+query II
+EXPLAIN (ANALYZE, FORMAT json) SELECT count(*) FROM probe_rows JOIN build_keys ON probe_rows.rowid = build_keys.k;
+----
+analyzed_plan	<REGEX>:.*"operator_cardinality": 7089[^0-9].*
