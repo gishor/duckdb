@@ -626,4 +626,16 @@ void NumericStats::Verify(const BaseStatistics &stats, Vector &vector, const Sel
 
 template uint32_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
 template uint32_t NumericStats::GetMaxUnsafe(const BaseStatistics &stats);
+// used by InFilter::CheckStatistics
+template int8_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template int16_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template int32_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template int64_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template hugeint_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template uint8_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template uint16_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template uint64_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template uhugeint_t NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template float NumericStats::GetMinUnsafe(const BaseStatistics &stats);
+template double NumericStats::GetMinUnsafe(const BaseStatistics &stats);
 } // namespace duckdb

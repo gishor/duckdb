@@ -663,6 +663,11 @@ bool RowGroup::CheckZonemapSegments(CollectionScanState &state) {
 		auto column_idx = entry.scan_column_index;
 		auto base_column_idx = entry.table_column_index;
 		auto &filter = entry.filter;
+		if (base_column_idx.IsRowIdColumn()) {
+			// the row id column has no segments that could be skipped here - row id filters are already checked
+			// against the row group in CheckZonemap, and against each vector in RowIdColumnData::Filter
+			continue;
+		}
 
 		auto prune_result = GetColumn(base_column_idx).CheckZonemap(state.column_scans[column_idx], filter);
 		if (prune_result != FilterPropagateResult::FILTER_ALWAYS_FALSE) {
